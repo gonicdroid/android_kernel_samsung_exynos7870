@@ -10,7 +10,7 @@
  * published by the Free Software Foundation.
  */
 
-#define DEBUG
+/* #define DEBUG */
 
 #define SINGLE_BYTE	1
 #define TABLE_SIZE	22
@@ -866,7 +866,7 @@ static int s2mu005_get_rawsoc(struct s2mu005_fuelgauge_data *fuelgauge)
 	u8 fg_mode_reg = 0;
 
 	s2mu005_read_reg_byte(fuelgauge->i2c, 0x1F, &por_state);
-	dev_info(&fuelgauge->i2c->dev, "%s:reg 0x1F value (%02x)\n", __func__, por_state);
+	dev_dbg(&fuelgauge->i2c->dev, "%s:reg 0x1F value (%02x)\n", __func__, por_state);
 	if (por_state & 0x80) {
 		dev_err(&fuelgauge->i2c->dev, "%s: Invalid regster value clear !!!\n", __func__);
 		por_state &= 0x7F;
@@ -938,7 +938,7 @@ static int s2mu005_get_rawsoc(struct s2mu005_fuelgauge_data *fuelgauge)
 	if (fg_reset)
 		fuelgauge->diff_soc = fuelgauge->info.soc - rsoc;
 
-	dev_info(&fuelgauge->i2c->dev, "%s: current_soc (%d), previous soc (%d), diff (%d), FG_mode(%d)\n",
+	dev_dbg(&fuelgauge->i2c->dev, "%s: current_soc (%d), previous soc (%d), diff (%d), FG_mode(%d)\n",
 		 __func__, rsoc, fuelgauge->info.soc, fuelgauge->diff_soc, fuelgauge->mode);
 
 	fuelgauge->info.soc = rsoc + fuelgauge->diff_soc;
@@ -984,11 +984,11 @@ static int s2mu005_get_rawsoc(struct s2mu005_fuelgauge_data *fuelgauge)
 		float_voltage = (float_voltage * 996) / 1000;
 
 		psy_do_property("battery", get, POWER_SUPPLY_PROP_CAPACITY, value);
-		dev_info(&fuelgauge->i2c->dev, "%s: UI SOC = %d\n", __func__, value.intval);
+		dev_dbg(&fuelgauge->i2c->dev, "%s: UI SOC = %d\n", __func__, value.intval);
 
 		s2mu005_read_reg_byte(fuelgauge->i2c, 0x4A, &fg_mode_reg);
 
-		dev_info(&fuelgauge->i2c->dev,
+		dev_dbg(&fuelgauge->i2c->dev,
 			"%s: fuelgauge->is_charging = %d, avg_vbat = %d, float_voltage = %d, avg_current = %d, 0x4A = 0x%02x\n",
 			__func__, fuelgauge->is_charging, avg_vbat, float_voltage, avg_current, fg_mode_reg);
 
@@ -1091,7 +1091,7 @@ static int s2mu005_get_rawsoc(struct s2mu005_fuelgauge_data *fuelgauge)
 		force_power_off_voltage = 3300;
 	}
 
-	dev_info(&fuelgauge->i2c->dev,
+	dev_dbg(&fuelgauge->i2c->dev,
 		"%s: Fuelgauge Mode: %d, Force power-off voltage: %d\n",
 		__func__, fuelgauge->mode, force_power_off_voltage);
 
@@ -1266,7 +1266,7 @@ static int s2mu005_get_ocv(struct s2mu005_fuelgauge_data *fuelgauge)
 		ocv_arr = fuelgauge->info.ocv_arr_evt1;
 	}
 #endif
-	dev_err(&fuelgauge->i2c->dev,
+	dev_dbg(&fuelgauge->i2c->dev,
 		"%s: soc (%d) soc_arr[TABLE_SIZE-1] (%d) ocv_arr[TABLE_SIZE-1) (%d)\n",
 		__func__, soc, soc_arr[TABLE_SIZE-1], ocv_arr[TABLE_SIZE-1]);
 	if (soc <= soc_arr[TABLE_SIZE - 1]) {
@@ -1293,7 +1293,7 @@ static int s2mu005_get_ocv(struct s2mu005_fuelgauge_data *fuelgauge)
 					(soc_arr[low_index] - soc_arr[high_index]);
 
 ocv_soc_mapping:
-	dev_info(&fuelgauge->i2c->dev, "%s: soc (%d), ocv (%d)\n", __func__, soc, ocv);
+	dev_dbg(&fuelgauge->i2c->dev, "%s: soc (%d), ocv (%d)\n", __func__, soc, ocv);
 	return ocv;
 }
 

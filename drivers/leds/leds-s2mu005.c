@@ -512,14 +512,14 @@ int s2mu005_led_dump_reg(void)
 	int i =0;
 	u8 temp;
 
-	pr_info("[LED] S2MU005 FLED DEBUG : S\n");
+	pr_debug("[LED] S2MU005 FLED DEBUG : S\n");
 
 	for (i = 0x2D; i <= 0x3C; i++) {
 		s2mu005_read_reg(led_data->i2c, i, &temp);
 		pr_info("[LED] 0x%02X : 0x%02X \n", i, temp);
 	}
 
-	pr_info("[LED] S2MU005 FLED DEBUG : X\n");
+	pr_debug("[LED] S2MU005 FLED DEBUG : X\n");
 
 	return 0;
 }
