@@ -210,13 +210,14 @@ int mms_enable(struct mms_ts_info *info)
 #endif
 	tsp_debug_info(true, &info->client->dev, "%s [START]\n", __func__);
 
+	mutex_lock(&info->lock);
+
 	if (info->enabled) {
+		mutex_unlock(&info->lock);
 		tsp_debug_err(true, &info->client->dev,
 			"%s : already enabled\n", __func__);
 		return 0;
 	}
-
-	mutex_lock(&info->lock);
 
 	if (!info->init)
 		mms_power_control(info, 1);
@@ -259,13 +260,14 @@ int mms_disable(struct mms_ts_info *info)
 {
 	tsp_debug_info(true, &info->client->dev, "%s [START]\n", __func__);
 
+	mutex_lock(&info->lock);
+
 	if (!info->enabled){
+		mutex_unlock(&info->lock);
 		tsp_debug_err(true, &info->client->dev,
 			"%s : already disabled\n", __func__);
 		return 0;
 	}
-
-	mutex_lock(&info->lock);
 
 	info->enabled = false;
 	disable_irq(info->client->irq);
@@ -287,6 +289,13 @@ static int mms_input_open(struct input_dev *dev)
 	struct mms_ts_info *info = input_get_drvdata(dev);
 
 	if (!info->init) {
+#ifdef CONFIG_FB
+		if (!info->fb_ready) {
+			input_info(true, &info->client->dev,
+				"%s: skip open while display is off\n", __func__);
+			return 0;
+		}
+#endif
 		input_info(true, &info->client->dev, "%s %s\n",
 				__func__, info->lowpower_mode ? "exit LPM mode" : "");
 
@@ -368,6 +377,43 @@ static void mms_input_close(struct input_dev *dev)
 	}
 
 	return;
+}
+#endif
+
+#if defined(CONFIG_FB) && MMS_USE_INPUT_OPEN_CLOSE
+static int mms_fb_notifier_cb(struct notifier_block *nb,
+			      unsigned long event, void *data)
+{
+	struct fb_event *evdata = data;
+	struct mms_ts_info *info = container_of(nb, struct mms_ts_info, fb_notifier);
+	int *blank;
+
+	if (!evdata || !evdata->data || !info || !info->input_dev)
+		return 0;
+
+	blank = evdata->data;
+
+	if (event == FB_EARLY_EVENT_BLANK && *blank == FB_BLANK_POWERDOWN) {
+		mutex_lock(&info->input_dev->mutex);
+		if (info->fb_ready) {
+			info->fb_ready = false;
+			if (info->input_dev->users)
+				mms_input_close(info->input_dev);
+			else if (info->enabled)
+				mms_disable(info);
+		}
+		mutex_unlock(&info->input_dev->mutex);
+	} else if (event == FB_EVENT_BLANK && *blank == FB_BLANK_UNBLANK) {
+		mutex_lock(&info->input_dev->mutex);
+		if (!info->fb_ready) {
+			info->fb_ready = true;
+			if (info->input_dev->users && !info->input_dev->disabled)
+				mms_input_open(info->input_dev);
+		}
+		mutex_unlock(&info->input_dev->mutex);
+	}
+
+	return 0;
 }
 #endif
 
@@ -1445,6 +1491,12 @@ static int mms_probe(struct i2c_client *client, const struct i2c_device_id *id)
 	device_init_wakeup(&client->dev, true);
 	info->init = false;
 	info->ic_status = PWR_ON;
+#if defined(CONFIG_FB) && MMS_USE_INPUT_OPEN_CLOSE
+	info->fb_ready = true;
+	info->fb_notifier.notifier_call = mms_fb_notifier_cb;
+	if (fb_register_client(&info->fb_notifier))
+		tsp_debug_err(true, &client->dev, "%s [ERROR] fb_register_client\n", __func__);
+#endif
 	tsp_debug_info(true, &client->dev,
 		"MELFAS " CHIP_NAME " Touchscreen is initialized successfully\n");
 	return 0;
@@ -1502,6 +1554,10 @@ static int mms_remove(struct i2c_client *client)
 {
 	struct mms_ts_info *info = i2c_get_clientdata(client);
 
+#if defined(CONFIG_FB) && MMS_USE_INPUT_OPEN_CLOSE
+	fb_unregister_client(&info->fb_notifier);
+#endif
+
 	if (info->irq >= 0) {
 		free_irq(info->irq, info);
 	}
@@ -1534,6 +1590,10 @@ static void mms_shutdown(struct i2c_client *client)
 {
 	struct mms_ts_info *info = i2c_get_clientdata(client);
 	input_err(true, &info->client->dev,"%s \n", __func__);
+
+#if defined(CONFIG_FB) && MMS_USE_INPUT_OPEN_CLOSE
+	fb_unregister_client(&info->fb_notifier);
+#endif
 
 	mms_disable(info);
 }

@@ -37,6 +37,10 @@
 #ifdef CONFIG_HAS_EARLYSUSPEND
 #include <linux/earlysuspend.h>
 #endif
+#ifdef CONFIG_FB
+#include <linux/notifier.h>
+#include <linux/fb.h>
+#endif
 #ifdef CONFIG_INPUT_BOOSTER
 #include <linux/input/input_booster.h>
 #endif
@@ -270,6 +274,11 @@ struct tc300k_data {
 #ifdef CONFIG_HAS_EARLYSUSPEND
 	struct early_suspend early_suspend;
 #endif
+#if defined(CONFIG_FB) && defined(CONFIG_PM)
+	struct notifier_block fb_notifier;
+	struct work_struct resume_work;
+	bool fb_ready;
+#endif
 	struct fw_image *fw_img;
 	const struct firmware *fw;
 	char phys[32];
@@ -349,6 +358,11 @@ static void tc300k_late_resume(struct early_suspend *h);
 
 static void tc300k_input_close(struct input_dev *dev);
 static int tc300k_input_open(struct input_dev *dev);
+#if defined(CONFIG_FB) && defined(CONFIG_PM)
+static void tc300k_resume_work(struct work_struct *work);
+static int tc300k_fb_notifier_cb(struct notifier_block *nb,
+				 unsigned long event, void *ev);
+#endif
 static int tc300_pinctrl_init(struct tc300k_data *data);
 static void tc300_config_gpio_i2c(struct tc300k_data *data, int onoff);
 static int tc300_pinctrl(struct tc300k_data *data, int status);
@@ -3624,6 +3638,9 @@ static int tc300k_probe(struct i2c_client *client,
 		msleep(200);
 	}
 	data->enabled = true;
+#if defined(CONFIG_FB) && defined(CONFIG_PM)
+	data->fb_ready = true;
+#endif
 
 	client->irq=gpio_to_irq(pdata->gpio_int);
 
@@ -3743,6 +3760,12 @@ static int tc300k_probe(struct i2c_client *client,
 	}
 	device_init_wakeup(&client->dev, true);
 #endif
+#if defined(CONFIG_FB) && defined(CONFIG_PM)
+	INIT_WORK(&data->resume_work, tc300k_resume_work);
+	data->fb_notifier.notifier_call = tc300k_fb_notifier_cb;
+	if (fb_register_client(&data->fb_notifier))
+		input_err(true, &client->dev, "%s: failed to register fb_notifier\n", __func__);
+#endif
 	input_info(true, &client->dev, "%s done\n", __func__);
 	return 0;
 
@@ -3772,6 +3795,10 @@ static int tc300k_remove(struct i2c_client *client)
 
 #ifdef CONFIG_HAS_EARLYSUSPEND
 	unregister_early_suspend(&data->early_suspend);
+#endif
+#if defined(CONFIG_FB) && defined(CONFIG_PM)
+	fb_unregister_client(&data->fb_notifier);
+	cancel_work_sync(&data->resume_work);
 #endif
 #ifdef FEATURE_GRIP_FOR_SAR
 	device_init_wakeup(&client->dev, false);
@@ -3805,7 +3832,16 @@ static void tc300k_shutdown(struct i2c_client *client)
 	cancel_delayed_work_sync(&data->debug_work);
 	flush_delayed_work(&data->debug_work);
 #endif
-	disable_irq(client->irq);
+#if defined(CONFIG_FB) && defined(CONFIG_PM)
+	fb_unregister_client(&data->fb_notifier);
+	cancel_work_sync(&data->resume_work);
+#endif
+	mutex_lock(&data->lock);
+	if (data->enabled) {
+		disable_irq(client->irq);
+		data->enabled = false;
+	}
+	mutex_unlock(&data->lock);
 	data->pdata->keyled(data, false);
 	data->pdata->power(data, false);
 }
@@ -3859,6 +3895,9 @@ static int tc300k_resume(struct device *dev)
 	enable_irq(client->irq);
 
 	data->enabled = true;
+#if defined(CONFIG_FB) && defined(CONFIG_PM)
+	data->fb_ready = true;
+#endif
 	if (regulator_led){
 		if (data->led_on == true) {
 			data->led_on = false;
@@ -3929,6 +3968,14 @@ static int tc300k_input_open(struct input_dev *dev)
 {
 	struct tc300k_data *data = input_get_drvdata(dev);
 
+#if defined(CONFIG_FB)
+	if (!data->fb_ready) {
+		input_info(true, &data->client->dev,
+			"%s: skip open while display is off\n", __func__);
+		return 0;
+	}
+#endif
+
 #ifdef FEATURE_GRIP_FOR_SAR
 	input_info(true, &data->client->dev, 
 			"%s: sar_enable(%d)\n", __func__, data->sar_enable);
@@ -3946,6 +3993,52 @@ static int tc300k_input_open(struct input_dev *dev)
 
 	return 0;
 }
+
+#ifdef CONFIG_FB
+static void tc300k_resume_work(struct work_struct *work)
+{
+	struct tc300k_data *data = container_of(work, struct tc300k_data, resume_work);
+
+	mutex_lock(&data->input_dev->mutex);
+	if (data->fb_ready && data->input_dev->users && !data->input_dev->disabled)
+		tc300k_input_open(data->input_dev);
+	mutex_unlock(&data->input_dev->mutex);
+}
+
+static int tc300k_fb_notifier_cb(struct notifier_block *nb,
+				 unsigned long event, void *ev)
+{
+	struct fb_event *evdata = ev;
+	struct tc300k_data *data = container_of(nb, struct tc300k_data, fb_notifier);
+	int *blank;
+
+	if (!evdata || !evdata->data || !data || !data->input_dev)
+		return 0;
+
+	blank = evdata->data;
+
+	if (event == FB_EARLY_EVENT_BLANK && *blank == FB_BLANK_POWERDOWN) {
+		cancel_work_sync(&data->resume_work);
+		mutex_lock(&data->input_dev->mutex);
+		if (data->fb_ready) {
+			data->fb_ready = false;
+			if (data->input_dev->users && !data->input_dev->disabled)
+				tc300k_input_close(data->input_dev);
+		}
+		mutex_unlock(&data->input_dev->mutex);
+	} else if (event == FB_EVENT_BLANK && *blank == FB_BLANK_UNBLANK) {
+		mutex_lock(&data->input_dev->mutex);
+		if (!data->fb_ready) {
+			data->fb_ready = true;
+			if (data->input_dev->users && !data->input_dev->disabled)
+				schedule_work(&data->resume_work);
+		}
+		mutex_unlock(&data->input_dev->mutex);
+	}
+
+	return 0;
+}
+#endif
 #endif /* CONFIG_PM */
 
 #if 0

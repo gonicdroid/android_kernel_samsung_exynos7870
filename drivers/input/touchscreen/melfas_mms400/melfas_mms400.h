@@ -36,6 +36,10 @@
 #include <asm/uaccess.h>
 #include <linux/regulator/consumer.h>
 #include <linux/pinctrl/consumer.h>
+#ifdef CONFIG_FB
+#include <linux/notifier.h>
+#include <linux/fb.h>
+#endif
 
 #include "melfas_mms400_reg.h"
 
@@ -299,6 +303,10 @@ struct mms_ts_info {
 #ifdef CONFIG_VBUS_NOTIFIER
 	struct notifier_block vbus_nb;
 	bool ta_stsatus;
+#endif
+#ifdef CONFIG_FB
+	struct notifier_block fb_notifier;
+	bool fb_ready;
 #endif
 
 #ifdef USE_TSP_TA_CALLBACKS
