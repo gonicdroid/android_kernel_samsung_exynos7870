@@ -65,9 +65,12 @@ struct s2mu005_led_data {
 	unsigned int preflash_brightness;
 	unsigned int movie_brightness;
 	unsigned int torch_brightness;
+	unsigned int rear_torch_level;
 	unsigned int factory_brightness;
 #if defined(CONFIG_LEDS_SUPPORT_FRONT_FLASH)
 	unsigned int front_brightness;
+	unsigned int front_torch_brightness;
+	unsigned int front_torch_level;
 #endif
 };
 
@@ -819,6 +822,48 @@ static ssize_t rear_flash_show(struct device *dev,
 	return snprintf(buf, 20, "%s\n", str);
 }
 
+static u32 s2mu005_rear_level_to_current(int level)
+{
+#if defined (CONFIG_CAMERA_M10LTE)
+	switch (level) {
+	case 1: return 50;
+	case 2: return 75;
+	case 3: return 125;
+	case 4: return 175;
+	case 5: return 225;
+	default: return 75;
+	}
+#else
+	switch (level) {
+	case 1: return 25;
+	case 2: return 50;
+	case 3: return 75;
+	case 4: return 100;
+#if defined (CONFIG_CAMERA_J6) || defined (CONFIG_CAMERA_J7TOP)
+	case 5: return 125;
+#else
+	case 5: return 150;
+#endif
+	default: return 50;
+	}
+#endif
+}
+
+static int s2mu005_rear_value_to_level(int value)
+{
+	if (value <= 1001)
+		return 1;
+	if (value <= 1002)
+		return 2;
+	if (value <= 1004)
+		return 3;
+	if (value <= 1006)
+		return 4;
+	if (value <= 1009)
+		return 5;
+	return 2;
+}
+
 static ssize_t rear_flash_store(struct device *dev,
 				struct device_attribute *attr,
 				const char *buf, size_t size)
@@ -828,6 +873,7 @@ static ssize_t rear_flash_store(struct device *dev,
 	int value = 0;
 	int reg_val = 0;
 	int brightness = 0;
+	int level = 0;
 	u32 torch_current;
 
 	if ((buf == NULL) || kstrtouint(buf, 10, &value)) {
@@ -868,39 +914,12 @@ static ssize_t rear_flash_store(struct device *dev,
 		flash_config_factory = true;
 	} else if (1001 <= value && value <= 1010) {
 		/* (value) 1001, 1002, 1004, 1006, 1009 */
-#if defined (CONFIG_CAMERA_M10LTE)
-		if (value <= 1001)
-			torch_current = 50;
-		else if (value <= 1002)
-			torch_current = 75;
-		else if (value <= 1004)
-			torch_current = 125;
-		else if (value <= 1006)
-			torch_current = 175;
-		else if (value <= 1009)
-			torch_current = 225;
-		else
-			torch_current = 75;
-#else		
-		if (value <= 1001)
-			torch_current = 25;
-		else if (value <= 1002)
-			torch_current = 50;
-		else if (value <= 1004)
-			torch_current = 75;
-		else if (value <= 1006)
-			torch_current = 100;
-		else if (value <= 1009)
-#if defined (CONFIG_CAMERA_J6) || defined (CONFIG_CAMERA_J7TOP)
-			torch_current = 125;
-#else
-			torch_current = 150;
-#endif
-		else
-			torch_current = 50;
-#endif
-		brightness= S2MU005_TORCH_BRIGHTNESS(torch_current);
-		pr_info("torch current : %d mA\n", torch_current);
+		level = s2mu005_rear_value_to_level(value);
+		torch_current = s2mu005_rear_level_to_current(level);
+		brightness = S2MU005_TORCH_BRIGHTNESS(torch_current);
+		led_data->torch_brightness = brightness;
+		led_data->rear_torch_level = level;
+		pr_info("torch current : %d mA (level %d)\n", torch_current, level);
 		assistive_light = true;
 	} else if (2001 <= value && value <= 2016) {
 		/* for current check using sysfs (25mA~400mA) */
@@ -918,6 +937,14 @@ static ssize_t rear_flash_store(struct device *dev,
 		pr_info("%s : led suspended\n", __func__);
 		goto err;
 	}
+
+#if defined(CONFIG_LEDS_SUPPORT_FRONT_FLASH)
+	if (value != 0 && front_assistive_light == true) {
+		struct s2mu005_led_data *torch_data = g_led_datas[S2MU005_TORCH_LED];
+		s2mu005_led_set(&torch_data->cdev, LED_TURN_OFF);
+		front_assistive_light = false;
+	}
+#endif
 
 #ifdef CONFIG_S2MU005_LEDS_I2C
 	reg_val = S2MU005_FLASH_TORCH_OFF;
@@ -939,10 +966,66 @@ err:
 	return size;
 }
 
+static ssize_t rear_torch_level_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct s2mu005_led_data *led_data = g_led_datas[S2MU005_TORCH_LED];
+
+	return snprintf(buf, 16, "%u\n", led_data->rear_torch_level);
+}
+
+static ssize_t rear_torch_level_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t size)
+{
+	struct s2mu005_led_data *led_data = g_led_datas[S2MU005_TORCH_LED];
+	struct led_classdev *led_cdev = &led_data->cdev;
+	unsigned int level = 0;
+	u32 torch_current;
+
+	if ((buf == NULL) || kstrtouint(buf, 10, &level))
+		return -EINVAL;
+
+	if (level < 1 || level > 5)
+		return -EINVAL;
+
+	mutex_lock(&led_data->lock);
+
+	torch_current = s2mu005_rear_level_to_current(level);
+	led_data->rear_torch_level = level;
+	led_data->torch_brightness = S2MU005_TORCH_BRIGHTNESS(torch_current);
+
+	if (assistive_light == true
+#if defined(CONFIG_LEDS_SUPPORT_FRONT_FLASH)
+		&& front_assistive_light == false
+#endif
+		&& !(led_cdev->flags & LED_SUSPENDED)) {
+#ifndef CONFIG_S2MU005_LEDS_I2C
+		s2mu005_write_reg(led_data->i2c, CH_FLASH_TORCH_EN,
+			S2MU005_CH1_TORCH_ON_GPIO | S2MU005_CH1_FLASH_ON_GPIO);
+#endif
+		s2mu005_led_set(led_cdev, led_data->torch_brightness);
+	}
+
+	mutex_unlock(&led_data->lock);
+	return size;
+}
+
 static DEVICE_ATTR(rear_flash, 0644, rear_flash_show, rear_flash_store);
 static DEVICE_ATTR(rear_torch_flash, 0644, rear_flash_show, rear_flash_store);
+static DEVICE_ATTR(rear_torch_level, 0644, rear_torch_level_show, rear_torch_level_store);
 
 #if defined(CONFIG_LEDS_SUPPORT_FRONT_FLASH)
+static u32 s2mu005_front_level_to_current(int level)
+{
+	switch (level) {
+	case 1: return 25;
+	case 2: return 50;
+	case 3: return 75;
+	default: return 50;
+	}
+}
+
 static ssize_t front_flash_show(struct device *dev,
 				struct device_attribute *attr, char *buf)
 {
@@ -973,7 +1056,9 @@ static ssize_t front_flash_store(struct device *dev,
 	int value = 0;
 	int reg_val = 0;
 	int brightness = 0;
+	int level = 0;
 	int ret = 0;
+	u32 torch_current;
 
 	if ((buf == NULL) || kstrtouint(buf, 10, &value)) {
 		return -1;
@@ -987,6 +1072,17 @@ static ssize_t front_flash_store(struct device *dev,
 		goto err;
 	}
 
+	if (led_cdev->flags & LED_SUSPENDED) {
+		pr_info("%s : led suspended\n", __func__);
+		goto err;
+	}
+
+	if (value != 0 && assistive_light == true) {
+		front_assistive_light = false;
+		s2mu005_led_set(led_cdev, LED_TURN_OFF);
+		assistive_light = false;
+	}
+
 	if (value == 0) {
 		/* Turn off Torch */
 		ret = s2mu005_update_reg(led_data->i2c, CH_FLASH_TORCH_EN,
@@ -996,7 +1092,7 @@ static ssize_t front_flash_store(struct device *dev,
 		front_assistive_light = false;
 	} else if (value == 1) {
 		/* Turn on Torch */
-		brightness = led_data->front_brightness;
+		brightness = led_data->front_torch_brightness;
 		front_assistive_light = true;
 		s2mu005_led_set(led_cdev, brightness);
 	} else if (value == 100) {
@@ -1004,21 +1100,26 @@ static ssize_t front_flash_store(struct device *dev,
 		brightness = led_data->factory_brightness;
 		front_assistive_light = true;
 		s2mu005_led_set(led_cdev, brightness);
+	} else if (1001 <= value && value <= 1004) {
+		level = (value <= 1001) ? 1 : (value <= 1002) ? 2 : 3;
+		torch_current = s2mu005_front_level_to_current(level);
+		brightness = S2MU005_TORCH_BRIGHTNESS(torch_current);
+		led_data->front_torch_brightness = brightness;
+		led_data->front_torch_level = level;
+		front_assistive_light = true;
+		s2mu005_led_set(led_cdev, brightness);
 	} else {
 		pr_info("[LED]%s , Invalid value:%d\n", __func__, value);
-		goto err;
-	}
-
-	if (led_cdev->flags & LED_SUSPENDED) {
-		pr_info("%s : led suspended\n", __func__);
 		goto err;
 	}
 
 #ifdef CONFIG_S2MU005_LEDS_I2C
 	reg_val = S2MU005_FLASH_TORCH_OFF;
 #else
-	reg_val = S2MU005_CH2_TORCH_ON_GPIO;
-	s2mu005_write_reg(led_data->i2c, CH_FLASH_TORCH_EN, reg_val);
+	if (value != 0) {
+		reg_val = S2MU005_CH2_TORCH_ON_GPIO;
+		s2mu005_write_reg(led_data->i2c, CH_FLASH_TORCH_EN, reg_val);
+	}
 #endif
 
 	mutex_unlock(&led_data->lock);
@@ -1031,8 +1132,50 @@ err:
 	return size;
 }
 
+static ssize_t front_torch_level_show(struct device *dev,
+				struct device_attribute *attr, char *buf)
+{
+	struct s2mu005_led_data *led_data = g_led_datas[S2MU005_TORCH_LED];
+
+	return snprintf(buf, 16, "%u\n", led_data->front_torch_level);
+}
+
+static ssize_t front_torch_level_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t size)
+{
+	struct s2mu005_led_data *led_data = g_led_datas[S2MU005_TORCH_LED];
+	struct led_classdev *led_cdev = &led_data->cdev;
+	unsigned int level = 0;
+	u32 torch_current;
+
+	if ((buf == NULL) || kstrtouint(buf, 10, &level))
+		return -EINVAL;
+
+	if (level < 1 || level > 3)
+		return -EINVAL;
+
+	mutex_lock(&led_data->lock);
+
+	torch_current = s2mu005_front_level_to_current(level);
+	led_data->front_torch_level = level;
+	led_data->front_torch_brightness = S2MU005_TORCH_BRIGHTNESS(torch_current);
+
+	if (front_assistive_light == true && !(led_cdev->flags & LED_SUSPENDED)) {
+		s2mu005_led_set(led_cdev, led_data->front_torch_brightness);
+#ifndef CONFIG_S2MU005_LEDS_I2C
+		s2mu005_write_reg(led_data->i2c, CH_FLASH_TORCH_EN,
+			S2MU005_CH2_TORCH_ON_GPIO);
+#endif
+	}
+
+	mutex_unlock(&led_data->lock);
+	return size;
+}
+
 static DEVICE_ATTR(front_flash, 0644, front_flash_show, front_flash_store);
 static DEVICE_ATTR(front_torch_flash, 0644, front_flash_show, front_flash_store);
+static DEVICE_ATTR(front_torch_level, 0644, front_torch_level_show, front_torch_level_store);
 #endif
 
 #if defined(CONFIG_OF)
@@ -1176,6 +1319,12 @@ int create_flash_sysfs(void)
 				dev_attr_rear_torch_flash.attr.name);
 	}
 
+	err = device_create_file(flash_dev, &dev_attr_rear_torch_level);
+	if (unlikely(err < 0)) {
+		pr_err("flash_sysfs: failed to create device file, %s\n",
+				dev_attr_rear_torch_level.attr.name);
+	}
+
 #if defined(CONFIG_LEDS_SUPPORT_FRONT_FLASH)
 	err = device_create_file(flash_dev, &dev_attr_front_flash);
 	if (unlikely(err < 0)) {
@@ -1187,6 +1336,12 @@ int create_flash_sysfs(void)
 	if (unlikely(err < 0)) {
 		pr_err("flash_sysfs: failed to create device file, %s\n",
 				dev_attr_front_torch_flash.attr.name);
+	}
+
+	err = device_create_file(flash_dev, &dev_attr_front_torch_level);
+	if (unlikely(err < 0)) {
+		pr_err("flash_sysfs: failed to create device file, %s\n",
+				dev_attr_front_torch_level.attr.name);
 	}
 #endif
 	return 0;
@@ -1331,9 +1486,12 @@ static int s2mu005_led_probe(struct platform_device *pdev)
 		led_data->preflash_brightness = pdata->preflash_brightness;
 		led_data->movie_brightness = pdata->movie_brightness;
 		led_data->torch_brightness = pdata->torch_brightness;
+		led_data->rear_torch_level = 3;
 		led_data->factory_brightness = pdata->factory_brightness;
 #if defined(CONFIG_LEDS_SUPPORT_FRONT_FLASH)
 		led_data->front_brightness = pdata->front_brightness;
+		led_data->front_torch_brightness = pdata->front_brightness;
+		led_data->front_torch_level = 2;
 #endif
 
 		ret = s2mu005_read_reg(led_data->i2c, 0x73, &temp);	/* EVT0 0x73[3:0] == 0x0 */
