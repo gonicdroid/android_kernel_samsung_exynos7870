@@ -247,6 +247,7 @@
 		pinctrl-names = "default";
 
 		battery,vendor = "SDI SDI";
+		battery,battery_full_capacity = <2350>;
 		battery,charger_name = "s2mu004-charger";
 		battery,fuelgauge_name = "s2mu004-fuelgauge";
 		battery,technology = <2>; /* POWER_SUPPLY_TECHNOLOGY_LION */

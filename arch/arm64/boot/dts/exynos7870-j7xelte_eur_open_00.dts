@@ -699,6 +699,7 @@
 
 	battery {
 		battery,charger_name = "sec-charger";
+		battery,battery_full_capacity = <3300>;
 		battery,fuelgauge_name = "sec-fuelgauge";
 
 		battery,thermal_source = <2>; /* SEC_BATTERY_THERMAL_SOURCE_ADC */

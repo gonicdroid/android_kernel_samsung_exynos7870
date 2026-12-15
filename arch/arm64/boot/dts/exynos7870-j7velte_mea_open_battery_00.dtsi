@@ -97,6 +97,7 @@
 
 		compatible = "samsung,sec-battery";
 		battery,vendor = "SDI SDI";
+		battery,battery_full_capacity = <3000>;
 		battery,charger_name = "s2mu005-charger";
 		battery,fuelgauge_name = "s2mu005-fuelgauge";
 		battery,technology = <2>; /* POWER_SUPPLY_TECHNOLOGY_LION */
