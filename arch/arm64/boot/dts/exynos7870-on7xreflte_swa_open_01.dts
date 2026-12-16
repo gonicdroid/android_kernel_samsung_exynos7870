@@ -65,7 +65,7 @@
 				movie_current = <175>; /*unused*/
 				torch_current = <75>;
 				factory_current = <300>;
-				front_torch_current = <50>;
+				front_torch_current = <100>;
 
 				status = "okay";
 				s2mu005-leds1 {

@@ -9,6 +9,7 @@
  * published by the Free Software Foundation.
  */
 
+#include <linux/init.h>
 #include <linux/i2c.h>
 #include <linux/slab.h>
 #include <linux/irq.h>
@@ -127,7 +128,11 @@ static int sensor_module_3m3_power_setpin(struct platform_device *pdev,
 		gpio_free(gpio_camio_1p8_en);
 	}
 
-	gpio_cam_1p05_en = of_get_named_gpio(dnode, "gpio_cam_1p05_en", 0);
+	gpio_cam_1p05_en = -EINVAL;
+	if (saved_command_line && strstr(saved_command_line, "androidboot.bootloader=G611M") != NULL)
+		gpio_cam_1p05_en = of_get_named_gpio(dnode, "gpio_cam_1p05_en_ltn", 0);
+	if (!gpio_is_valid(gpio_cam_1p05_en))
+		gpio_cam_1p05_en = of_get_named_gpio(dnode, "gpio_cam_1p05_en", 0);
 	if (!gpio_is_valid(gpio_cam_1p05_en)) {
 		warn("%s failed to get gpio_cam_1p05_en\n", __func__);
 	} else {
