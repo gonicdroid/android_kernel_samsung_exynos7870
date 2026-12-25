@@ -710,8 +710,11 @@ __SYSCALL(__NR_bpf, sys_bpf)
 #define __NR_execveat 281
 __SC_COMP(__NR_execveat, sys_execveat, compat_sys_execveat)
 
+#define __NR_epoll_pwait2 441
+__SC_COMP(__NR_epoll_pwait2, sys_epoll_pwait2, compat_sys_epoll_pwait2)
+
 #undef __NR_syscalls
-#define __NR_syscalls 282
+#define __NR_syscalls 442
 
 /*
  * All syscalls below here should go away really,
