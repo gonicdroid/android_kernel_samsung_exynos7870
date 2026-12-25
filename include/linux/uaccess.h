@@ -97,6 +97,7 @@ static inline unsigned long __copy_from_user_nocache(void *to,
  */
 extern long probe_kernel_read(void *dst, const void *src, size_t size);
 extern long __probe_kernel_read(void *dst, const void *src, size_t size);
+extern long strncpy_from_unsafe(char *dst, const void *unsafe_addr, long count);
 
 /*
  * probe_kernel_write(): safely attempt to write to a location
