@@ -139,7 +139,7 @@ struct bpf_verifier_stack_elem {
 	struct bpf_verifier_stack_elem *next;
 };
 
-#define BPF_COMPLEXITY_LIMIT_INSNS	131072
+#define BPF_COMPLEXITY_LIMIT_INSNS	1000000
 #define BPF_COMPLEXITY_LIMIT_STACK	1024
 
 struct bpf_call_arg_meta {
@@ -3101,6 +3101,8 @@ static int do_check(struct bpf_verifier_env *env)
 				insn_processed);
 			return -E2BIG;
 		}
+		if ((insn_processed & 0xff) == 0)
+			cond_resched();
 
 		err = is_state_visited(env, insn_idx);
 		if (err < 0)
