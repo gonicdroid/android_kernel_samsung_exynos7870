@@ -2593,6 +2593,30 @@ static const struct bpf_func_proto bpf_get_socket_cookie_proto = {
 	.arg1_type      = ARG_PTR_TO_CTX,
 };
 
+BPF_CALL_1(bpf_get_socket_cookie_sock, struct sock *, sk)
+{
+	return sk ? sock_gen_cookie(sk) : 0;
+}
+
+static const struct bpf_func_proto bpf_get_socket_cookie_sock_proto = {
+	.func		= bpf_get_socket_cookie_sock,
+	.gpl_only	= false,
+	.ret_type	= RET_INTEGER,
+	.arg1_type	= ARG_PTR_TO_CTX,
+};
+
+BPF_CALL_1(bpf_get_socket_cookie_sock_addr, struct bpf_sock_addr_kern *, ctx)
+{
+	return ctx && ctx->sk ? sock_gen_cookie(ctx->sk) : 0;
+}
+
+static const struct bpf_func_proto bpf_get_socket_cookie_sock_addr_proto = {
+	.func		= bpf_get_socket_cookie_sock_addr,
+	.gpl_only	= false,
+	.ret_type	= RET_INTEGER,
+	.arg1_type	= ARG_PTR_TO_CTX,
+};
+
 BPF_CALL_1(bpf_get_socket_uid, struct sk_buff *, skb)
 {
 	struct sock *sk = skb->sk;
@@ -2718,6 +2742,8 @@ sock_filter_func_proto(enum bpf_func_id func_id)
          */
         case BPF_FUNC_get_current_uid_gid:
                 return &bpf_get_current_uid_gid_proto;
+        case BPF_FUNC_get_socket_cookie:
+                return &bpf_get_socket_cookie_sock_proto;
         default:
                 return sk_filter_func_proto(func_id);
         }
@@ -2864,6 +2890,8 @@ sock_addr_func_proto(enum bpf_func_id func_id)
          */
         case BPF_FUNC_get_current_uid_gid:
                 return &bpf_get_current_uid_gid_proto;
+        case BPF_FUNC_get_socket_cookie:
+                return &bpf_get_socket_cookie_sock_addr_proto;
         case BPF_FUNC_bind:
                 return &bpf_bind_proto;
         default:
