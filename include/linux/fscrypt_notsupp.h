@@ -79,6 +79,29 @@ static inline int fscrypt_ioctl_get_policy(struct file *filp, void __user *arg)
 	return -EOPNOTSUPP;
 }
 
+static inline int fscrypt_ioctl_add_key(struct file *filp, void __user *uarg)
+{
+	return -EOPNOTSUPP;
+}
+
+static inline int fscrypt_ioctl_remove_key(struct file *filp, void __user *uarg)
+{
+	return -EOPNOTSUPP;
+}
+
+static inline int fscrypt_ioctl_get_key_status(struct file *filp,
+					       void __user *uarg)
+{
+	return -EOPNOTSUPP;
+}
+
+static inline int fscrypt_v1_find_key(struct super_block *sb,
+				      const u8 descriptor[FS_KEY_DESCRIPTOR_SIZE],
+				      u8 *raw_out, u32 *size_out)
+{
+	return -ENOKEY;
+}
+
 static inline int fscrypt_has_permitted_context(struct inode *parent,
 						struct inode *child)
 {

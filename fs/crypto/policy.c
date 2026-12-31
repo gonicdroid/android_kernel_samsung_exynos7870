@@ -11,6 +11,10 @@
 #include <linux/random.h>
 #include <linux/string.h>
 #include <linux/mount.h>
+#include <linux/mutex.h>
+#include <linux/slab.h>
+#include <linux/capability.h>
+#include <linux/uaccess.h>
 #include "fscrypt_private.h"
 
 /*
@@ -132,6 +136,165 @@ int fscrypt_ioctl_get_policy(struct file *filp, void __user *arg)
 	return 0;
 }
 EXPORT_SYMBOL(fscrypt_ioctl_get_policy);
+
+struct fscrypt_v1_key_entry {
+	struct list_head list;
+	struct super_block *sb;
+	u8 descriptor[FS_KEY_DESCRIPTOR_SIZE];
+	u8 raw[FS_MAX_KEY_SIZE];
+	u32 size;
+};
+
+static DEFINE_MUTEX(fscrypt_v1_keys_lock);
+static LIST_HEAD(fscrypt_v1_keys);
+
+static struct fscrypt_v1_key_entry *
+fscrypt_v1_lookup_locked(struct super_block *sb,
+			 const u8 descriptor[FS_KEY_DESCRIPTOR_SIZE])
+{
+	struct fscrypt_v1_key_entry *e;
+
+	list_for_each_entry(e, &fscrypt_v1_keys, list) {
+		if (e->sb == sb &&
+		    memcmp(e->descriptor, descriptor,
+			   FS_KEY_DESCRIPTOR_SIZE) == 0)
+			return e;
+	}
+	return NULL;
+}
+
+int fscrypt_v1_find_key(struct super_block *sb,
+			const u8 descriptor[FS_KEY_DESCRIPTOR_SIZE],
+			u8 *raw_out, u32 *size_out)
+{
+	struct fscrypt_v1_key_entry *e;
+	int ret = -ENOKEY;
+
+	mutex_lock(&fscrypt_v1_keys_lock);
+	e = fscrypt_v1_lookup_locked(sb, descriptor);
+	if (e) {
+		memcpy(raw_out, e->raw, e->size);
+		*size_out = e->size;
+		ret = 0;
+	}
+	mutex_unlock(&fscrypt_v1_keys_lock);
+	return ret;
+}
+EXPORT_SYMBOL(fscrypt_v1_find_key);
+
+int fscrypt_ioctl_add_key(struct file *filp, void __user *uarg)
+{
+	struct super_block *sb = file_inode(filp)->i_sb;
+	struct fscrypt_add_key_arg arg;
+	struct fscrypt_v1_key_entry *e;
+	u8 raw[FS_MAX_KEY_SIZE];
+	int ret = 0;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EACCES;
+
+	if (copy_from_user(&arg, uarg, sizeof(arg)))
+		return -EFAULT;
+
+	if (arg.key_spec.type != FSCRYPT_KEY_SPEC_TYPE_DESCRIPTOR ||
+	    arg.raw_size < 1 || arg.raw_size > FS_MAX_KEY_SIZE ||
+	    arg.key_id != 0 || arg.flags != 0 || arg.__flags != 0)
+		return -EINVAL;
+
+	if (copy_from_user(raw, (u8 __user *)uarg + sizeof(arg), arg.raw_size)) {
+		memzero_explicit(raw, sizeof(raw));
+		return -EFAULT;
+	}
+
+	mutex_lock(&fscrypt_v1_keys_lock);
+	e = fscrypt_v1_lookup_locked(sb, arg.key_spec.u.descriptor);
+	if (e) {
+		memzero_explicit(e->raw, sizeof(e->raw));
+		memcpy(e->raw, raw, arg.raw_size);
+		e->size = arg.raw_size;
+	} else {
+		e = kzalloc(sizeof(*e), GFP_KERNEL);
+		if (!e) {
+			ret = -ENOMEM;
+		} else {
+			e->sb = sb;
+			memcpy(e->descriptor, arg.key_spec.u.descriptor,
+			       FS_KEY_DESCRIPTOR_SIZE);
+			memcpy(e->raw, raw, arg.raw_size);
+			e->size = arg.raw_size;
+			list_add(&e->list, &fscrypt_v1_keys);
+		}
+	}
+	mutex_unlock(&fscrypt_v1_keys_lock);
+	memzero_explicit(raw, sizeof(raw));
+	return ret;
+}
+EXPORT_SYMBOL(fscrypt_ioctl_add_key);
+
+int fscrypt_ioctl_remove_key(struct file *filp, void __user *uarg)
+{
+	struct super_block *sb = file_inode(filp)->i_sb;
+	struct fscrypt_remove_key_arg arg;
+	struct fscrypt_v1_key_entry *e;
+
+	if (!capable(CAP_SYS_ADMIN))
+		return -EACCES;
+
+	if (copy_from_user(&arg, uarg, sizeof(arg)))
+		return -EFAULT;
+
+	if (arg.key_spec.type != FSCRYPT_KEY_SPEC_TYPE_DESCRIPTOR)
+		return -EINVAL;
+
+	mutex_lock(&fscrypt_v1_keys_lock);
+	e = fscrypt_v1_lookup_locked(sb, arg.key_spec.u.descriptor);
+	if (!e) {
+		mutex_unlock(&fscrypt_v1_keys_lock);
+		return -ENOKEY;
+	}
+	list_del(&e->list);
+	memzero_explicit(e->raw, sizeof(e->raw));
+	kfree(e);
+	mutex_unlock(&fscrypt_v1_keys_lock);
+
+	arg.removal_status_flags = 0;
+	if (copy_to_user(uarg, &arg, sizeof(arg)))
+		return -EFAULT;
+	return 0;
+}
+EXPORT_SYMBOL(fscrypt_ioctl_remove_key);
+
+int fscrypt_ioctl_get_key_status(struct file *filp, void __user *uarg)
+{
+	struct super_block *sb = file_inode(filp)->i_sb;
+	struct fscrypt_get_key_status_arg arg;
+	struct fscrypt_v1_key_entry *e;
+
+	if (copy_from_user(&arg, uarg, sizeof(arg)))
+		return -EFAULT;
+
+	if (arg.key_spec.type != FSCRYPT_KEY_SPEC_TYPE_DESCRIPTOR)
+		return -EINVAL;
+
+	mutex_lock(&fscrypt_v1_keys_lock);
+	e = fscrypt_v1_lookup_locked(sb, arg.key_spec.u.descriptor);
+	if (e) {
+		arg.status = FSCRYPT_KEY_STATUS_PRESENT;
+		arg.status_flags = FSCRYPT_KEY_STATUS_FLAG_ADDED_BY_SELF;
+		arg.user_count = 1;
+	} else {
+		arg.status = FSCRYPT_KEY_STATUS_ABSENT;
+		arg.status_flags = 0;
+		arg.user_count = 0;
+	}
+	mutex_unlock(&fscrypt_v1_keys_lock);
+
+	memset(arg.__out_reserved, 0, sizeof(arg.__out_reserved));
+	if (copy_to_user(uarg, &arg, sizeof(arg)))
+		return -EFAULT;
+	return 0;
+}
+EXPORT_SYMBOL(fscrypt_ioctl_get_key_status);
 
 /**
  * fscrypt_has_permitted_context() - is a file's encryption policy permitted

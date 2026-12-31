@@ -141,7 +141,21 @@ static int find_and_derive_key(const struct inode *inode,
 {
 	struct key *key;
 	const struct fscrypt_key *payload;
+	u8 master_raw[FS_MAX_KEY_SIZE];
+	u32 master_size = 0;
 	int err;
+
+	if (fscrypt_v1_find_key(inode->i_sb, ctx->master_key_descriptor,
+				master_raw, &master_size) == 0) {
+		if (master_size < derived_keysize) {
+			memzero_explicit(master_raw, sizeof(master_raw));
+			return -ENOKEY;
+		}
+		err = derive_key_aes(master_raw, ctx, derived_key,
+				     derived_keysize);
+		memzero_explicit(master_raw, sizeof(master_raw));
+		return err;
+	}
 
 	key = find_and_lock_process_key(FS_KEY_DESC_PREFIX,
 					ctx->master_key_descriptor,

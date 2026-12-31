@@ -77,6 +77,12 @@ extern void fscrypt_restore_control_page(struct page *);
 /* policy.c */
 extern int fscrypt_ioctl_set_policy(struct file *, const void __user *);
 extern int fscrypt_ioctl_get_policy(struct file *, void __user *);
+extern int fscrypt_ioctl_add_key(struct file *, void __user *);
+extern int fscrypt_ioctl_remove_key(struct file *, void __user *);
+extern int fscrypt_ioctl_get_key_status(struct file *, void __user *);
+extern int fscrypt_v1_find_key(struct super_block *,
+			       const u8 descriptor[FS_KEY_DESCRIPTOR_SIZE],
+			       u8 *raw_out, u32 *size_out);
 extern int fscrypt_has_permitted_context(struct inode *, struct inode *);
 extern int fscrypt_inherit_context(struct inode *, struct inode *,
 					void *, bool);

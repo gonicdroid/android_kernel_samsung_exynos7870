@@ -12,6 +12,8 @@
 #include <keys/user-type.h>
 #include <linux/random.h>
 #include <linux/scatterlist.h>
+#define __FS_HAS_ENCRYPTION IS_ENABLED(CONFIG_FS_ENCRYPTION)
+#include <linux/fscrypt.h>
 #include <uapi/linux/keyctl.h>
 
 #include "ext4.h"
@@ -180,6 +182,25 @@ int ext4_get_encryption_info(struct inode *inode)
 	if (DUMMY_ENCRYPTION_ENABLED(sbi)) {
 		memset(raw_key, 0x42, EXT4_AES_256_XTS_KEY_SIZE);
 		goto got_key;
+	}
+	{
+		u8 master_raw[FS_MAX_KEY_SIZE];
+		u32 master_size = 0;
+
+		if (fscrypt_v1_find_key(inode->i_sb, ctx.master_key_descriptor,
+					master_raw, &master_size) == 0) {
+			if (master_size != EXT4_AES_256_XTS_KEY_SIZE) {
+				memzero_explicit(master_raw, sizeof(master_raw));
+				res = -ENOKEY;
+				goto out;
+			}
+			res = ext4_derive_key_aes(ctx.nonce, master_raw,
+						  raw_key);
+			memzero_explicit(master_raw, sizeof(master_raw));
+			if (res)
+				goto out;
+			goto got_key;
+		}
 	}
 	memcpy(full_key_descriptor, EXT4_KEY_DESC_PREFIX,
 	       EXT4_KEY_DESC_PREFIX_SIZE);
