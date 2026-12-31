@@ -3659,6 +3659,19 @@ static bool cg_sockopt_is_valid_access(int off, int size,
                                       enum bpf_access_type type,
                                       enum bpf_reg_type *reg_type)
 {
+	if (type == BPF_READ) {
+		switch (off) {
+		case offsetof(struct bpf_sockopt, sk):
+			*reg_type = PTR_TO_SOCKET;
+			break;
+		case offsetof(struct bpf_sockopt, optval):
+			*reg_type = PTR_TO_PACKET;
+			break;
+		case offsetof(struct bpf_sockopt, optval_end):
+			*reg_type = PTR_TO_PACKET_END;
+			break;
+		}
+	}
 	return true;
 }
 
