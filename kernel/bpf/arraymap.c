@@ -15,6 +15,8 @@
 #include <linux/mm.h>
 #include <linux/filter.h>
 #include <linux/perf_event.h>
+#include <linux/log2.h>
+#include <linux/vmalloc.h>
 
 #include "map_in_map.h"
 
@@ -330,10 +332,167 @@ static struct bpf_map_type_list percpu_array_type __read_mostly = {
 	.type = BPF_MAP_TYPE_PERCPU_ARRAY,
 };
 
+struct bpf_ringbuf_map {
+	struct bpf_map map;
+	void *data;
+	unsigned long size;
+};
+
+static struct bpf_map *ringbuf_map_alloc(union bpf_attr *attr)
+{
+	struct bpf_ringbuf_map *rb_map;
+	unsigned long size;
+
+	if (attr->key_size != 0 || attr->value_size != 0 ||
+	    attr->max_entries < PAGE_SIZE ||
+	    attr->max_entries > (16 * 1024 * 1024) ||
+	    !is_power_of_2(attr->max_entries) ||
+	    attr->map_flags != 0)
+		return ERR_PTR(-EINVAL);
+
+	size = (2UL * PAGE_SIZE) + (2UL * attr->max_entries);
+
+	rb_map = kzalloc(sizeof(*rb_map), GFP_USER);
+	if (!rb_map)
+		return ERR_PTR(-ENOMEM);
+
+	rb_map->data = vmalloc_user(size);
+	if (!rb_map->data) {
+		kfree(rb_map);
+		return ERR_PTR(-ENOMEM);
+	}
+	rb_map->size = size;
+
+	rb_map->map.map_type = attr->map_type;
+	rb_map->map.key_size = 0;
+	rb_map->map.value_size = 0;
+	rb_map->map.max_entries = attr->max_entries;
+	rb_map->map.map_flags = attr->map_flags;
+	rb_map->map.pages = size >> PAGE_SHIFT;
+
+	return &rb_map->map;
+}
+
+static void ringbuf_map_free(struct bpf_map *map)
+{
+	struct bpf_ringbuf_map *rb_map =
+		container_of(map, struct bpf_ringbuf_map, map);
+
+	vfree(rb_map->data);
+	kfree(rb_map);
+}
+
+static int ringbuf_map_mmap(struct bpf_map *map, struct vm_area_struct *vma)
+{
+	struct bpf_ringbuf_map *rb_map =
+		container_of(map, struct bpf_ringbuf_map, map);
+
+	if (vma->vm_flags & VM_WRITE) {
+		if (vma->vm_pgoff != 0)
+			return -EPERM;
+	} else {
+		vma->vm_flags &= ~VM_MAYWRITE;
+	}
+
+	return remap_vmalloc_range(vma, rb_map->data, vma->vm_pgoff);
+}
+
+static void *ringbuf_map_lookup_elem(struct bpf_map *map, void *key)
+{
+	return NULL;
+}
+
+static int ringbuf_map_update_elem(struct bpf_map *map, void *key, void *value,
+				   u64 map_flags)
+{
+	return -EOPNOTSUPP;
+}
+
+static int ringbuf_map_delete_elem(struct bpf_map *map, void *key)
+{
+	return -EOPNOTSUPP;
+}
+
+static int ringbuf_map_get_next_key(struct bpf_map *map, void *key, void *next_key)
+{
+	return -EOPNOTSUPP;
+}
+
+static const struct bpf_map_ops ringbuf_map_ops = {
+	.map_alloc = ringbuf_map_alloc,
+	.map_free = ringbuf_map_free,
+	.map_get_next_key = ringbuf_map_get_next_key,
+	.map_lookup_elem = ringbuf_map_lookup_elem,
+	.map_update_elem = ringbuf_map_update_elem,
+	.map_delete_elem = ringbuf_map_delete_elem,
+	.map_mmap = ringbuf_map_mmap,
+};
+
+static struct bpf_map_type_list ringbuf_map_type __read_mostly = {
+	.ops = &ringbuf_map_ops,
+	.type = BPF_MAP_TYPE_RINGBUF,
+};
+
+BPF_CALL_4(bpf_ringbuf_output, u64, r1, u64, r2, u64, r3, u64, r4)
+{
+	return (u64)-EOPNOTSUPP;
+}
+
+const struct bpf_func_proto bpf_ringbuf_output_proto = {
+	.func		= bpf_ringbuf_output,
+	.gpl_only	= false,
+	.ret_type	= RET_INTEGER,
+	.arg1_type	= ARG_CONST_MAP_PTR,
+	.arg2_type	= ARG_ANYTHING,
+	.arg3_type	= ARG_ANYTHING,
+	.arg4_type	= ARG_ANYTHING,
+};
+
+BPF_CALL_3(bpf_ringbuf_reserve, u64, r1, u64, r2, u64, r3)
+{
+	return 0;
+}
+
+const struct bpf_func_proto bpf_ringbuf_reserve_proto = {
+	.func		= bpf_ringbuf_reserve,
+	.gpl_only	= false,
+	.ret_type	= RET_PTR_TO_MAP_VALUE_OR_NULL,
+	.arg1_type	= ARG_CONST_MAP_PTR,
+	.arg2_type	= ARG_ANYTHING,
+	.arg3_type	= ARG_ANYTHING,
+};
+
+BPF_CALL_2(bpf_ringbuf_submit, u64, r1, u64, r2)
+{
+	return 0;
+}
+
+const struct bpf_func_proto bpf_ringbuf_submit_proto = {
+	.func		= bpf_ringbuf_submit,
+	.gpl_only	= false,
+	.ret_type	= RET_VOID,
+	.arg1_type	= ARG_ANYTHING,
+	.arg2_type	= ARG_ANYTHING,
+};
+
+BPF_CALL_2(bpf_ringbuf_discard, u64, r1, u64, r2)
+{
+	return 0;
+}
+
+const struct bpf_func_proto bpf_ringbuf_discard_proto = {
+	.func		= bpf_ringbuf_discard,
+	.gpl_only	= false,
+	.ret_type	= RET_VOID,
+	.arg1_type	= ARG_ANYTHING,
+	.arg2_type	= ARG_ANYTHING,
+};
+
 static int __init register_array_map(void)
 {
 	bpf_register_map_type(&array_type);
 	bpf_register_map_type(&percpu_array_type);
+	bpf_register_map_type(&ringbuf_map_type);
 	return 0;
 }
 late_initcall(register_array_map);

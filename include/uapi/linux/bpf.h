@@ -114,7 +114,8 @@ enum bpf_map_type {
 	BPF_MAP_TYPE_HASH_OF_MAPS,
 	BPF_MAP_TYPE_DEVMAP,
 	BPF_MAP_TYPE_DEVMAP_HASH = BPF_MAP_TYPE_DEVMAP + 11,
-	BPF_MAP_TYPE_SK_STORAGE = 21,
+	BPF_MAP_TYPE_SK_STORAGE = 24,
+	BPF_MAP_TYPE_RINGBUF = 27,
 };
 
 enum bpf_prog_type {
@@ -797,6 +798,11 @@ enum bpf_func_id {
 	 * 		Current *ktime*.
 	 */
 	BPF_FUNC_ktime_get_boot_ns = 125,
+
+	BPF_FUNC_ringbuf_output = 130,
+	BPF_FUNC_ringbuf_reserve = 131,
+	BPF_FUNC_ringbuf_submit = 132,
+	BPF_FUNC_ringbuf_discard = 133,
 
 	__BPF_FUNC_MAX_ID,
 };

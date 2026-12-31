@@ -657,10 +657,12 @@ static int check_map_access(struct bpf_verifier_env *env, u32 regno, int off,
 			    int size)
 {
 	struct bpf_map *map = env->cur_state.regs[regno].map_ptr;
+	u32 max_size = (map->map_type == BPF_MAP_TYPE_RINGBUF) ?
+		       map->max_entries : map->value_size;
 
-	if (off < 0 || size <= 0 || off + size > map->value_size) {
+	if (off < 0 || size <= 0 || off + size > max_size) {
 		verbose("invalid access to map value, value_size=%d off=%d size=%d\n",
-			map->value_size, off, size);
+			max_size, off, size);
 		return -EACCES;
 	}
 	return 0;
@@ -1286,6 +1288,13 @@ static int check_map_func_compatibility(struct bpf_map *map, int func_id)
 	case BPF_MAP_TYPE_SK_STORAGE:
 		if (func_id != BPF_FUNC_sk_storage_get &&
 		    func_id != BPF_FUNC_sk_storage_delete)
+			goto error;
+		break;
+	case BPF_MAP_TYPE_RINGBUF:
+		if (func_id != BPF_FUNC_ringbuf_output &&
+		    func_id != BPF_FUNC_ringbuf_reserve &&
+		    func_id != BPF_FUNC_ringbuf_submit &&
+		    func_id != BPF_FUNC_ringbuf_discard)
 			goto error;
 		break;
 	default:
