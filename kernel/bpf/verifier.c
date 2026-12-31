@@ -1126,7 +1126,9 @@ static int check_func_arg(struct bpf_verifier_env *env, u32 regno,
 			goto err_type;
 	} else if (arg_type == ARG_PTR_TO_SOCKET) {
 		expected_type = PTR_TO_SOCKET;
-		if (!type_is_sk_pointer(type))
+		if (!type_is_sk_pointer(type) &&
+		    !(type == PTR_TO_CTX &&
+		      env->prog->type == BPF_PROG_TYPE_CGROUP_SOCK))
 			goto err_type;
 	} else if (arg_type == ARG_PTR_TO_MEM ||
 		   arg_type == ARG_PTR_TO_UNINIT_MEM) {
