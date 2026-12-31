@@ -1095,9 +1095,13 @@ static int check_func_arg(struct bpf_verifier_env *env, u32 regno,
 	}
 
 	if (arg_type == ARG_PTR_TO_MAP_KEY ||
-	    arg_type == ARG_PTR_TO_MAP_VALUE) {
+	    arg_type == ARG_PTR_TO_MAP_VALUE ||
+	    arg_type == ARG_PTR_TO_MAP_VALUE_OR_NULL) {
 		expected_type = PTR_TO_STACK;
-		if (type != PTR_TO_PACKET && type != expected_type)
+		if (arg_type == ARG_PTR_TO_MAP_VALUE_OR_NULL &&
+		    type == CONST_IMM && reg->imm == 0)
+			/* NULL allowed */;
+		else if (type != PTR_TO_PACKET && type != expected_type)
 			goto err_type;
 	} else if (arg_type == ARG_CONST_SIZE ||
 		   arg_type == ARG_CONST_SIZE_OR_ZERO) {
@@ -1122,7 +1126,7 @@ static int check_func_arg(struct bpf_verifier_env *env, u32 regno,
 			goto err_type;
 	} else if (arg_type == ARG_PTR_TO_SOCKET) {
 		expected_type = PTR_TO_SOCKET;
-		if (type != expected_type)
+		if (!type_is_sk_pointer(type))
 			goto err_type;
 	} else if (arg_type == ARG_PTR_TO_MEM ||
 		   arg_type == ARG_PTR_TO_UNINIT_MEM) {
@@ -1167,9 +1171,8 @@ static int check_func_arg(struct bpf_verifier_env *env, u32 regno,
 						   meta->map_ptr->key_size,
 						   false, NULL);
 	} else if (arg_type == ARG_PTR_TO_MAP_VALUE ||
-			(arg_type == ARG_PTR_TO_MAP_VALUE_OR_NULL &&
-			regs[regno].type == CONST_IMM &&
-			regs[regno].imm  == 0)){
+		   (arg_type == ARG_PTR_TO_MAP_VALUE_OR_NULL &&
+		    !(regs[regno].type == CONST_IMM && regs[regno].imm == 0))) {
 		/* bpf_map_xxx(..., map_ptr, ..., value) call:
 		 * check [value, value + map->value_size) validity
 		 */
